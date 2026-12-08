@@ -1,0 +1,7 @@
+databaseChangeLog:
+  - changeSet:
+      id: 001-create-financial-schema
+      author: devin
+      changes:
+        - sql:
+            sql: CREATE SCHEMA IF NOT EXISTS financial;

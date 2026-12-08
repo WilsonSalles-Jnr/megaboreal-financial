@@ -1,0 +1,104 @@
+databaseChangeLog:
+  - changeSet:
+      id: 002-create-financial-accounts
+      author: devin
+      dbms: postgresql
+      changes:
+        - createTable:
+            schemaName: financial
+            tableName: financial_accounts
+            columns:
+              - column:
+                  name: id
+                  type: uuid
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: organization_id
+                  type: uuid
+                  constraints:
+                    nullable: false
+              - column:
+                  name: branch_id
+                  type: uuid
+              - column:
+                  name: name
+                  type: varchar(120)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: type
+                  type: varchar(30)
+                  constraints:
+                    nullable: false
+              - column:
+                  name: bank_code
+                  type: varchar(20)
+              - column:
+                  name: agency
+                  type: varchar(20)
+              - column:
+                  name: account_number
+                  type: varchar(40)
+              - column:
+                  name: currency
+                  type: char(3)
+                  defaultValue: BRL
+                  constraints:
+                    nullable: false
+              - column:
+                  name: initial_balance
+                  type: numeric(19,4)
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: status
+                  type: varchar(20)
+                  defaultValue: ACTIVE
+                  constraints:
+                    nullable: false
+              - column:
+                  name: version
+                  type: bigint
+                  defaultValueNumeric: 0
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: timestamptz
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: timestamptz
+                  constraints:
+                    nullable: false
+        - sql:
+            sql: >-
+              ALTER TABLE financial.financial_accounts
+              ADD CONSTRAINT chk_financial_accounts_type
+              CHECK (type IN ('CASH', 'BANK', 'DIGITAL_WALLET', 'PAYMENT_PROCESSOR', 'OTHER')),
+              ADD CONSTRAINT chk_financial_accounts_status
+              CHECK (status IN ('ACTIVE', 'INACTIVE')),
+              ADD CONSTRAINT chk_financial_accounts_currency
+              CHECK (currency ~ '^[A-Z]{3}$');
+        - createIndex:
+            schemaName: financial
+            tableName: financial_accounts
+            indexName: idx_financial_accounts_org_status
+            columns:
+              - column:
+                  name: organization_id
+              - column:
+                  name: status
+        - createIndex:
+            schemaName: financial
+            tableName: financial_accounts
+            indexName: idx_financial_accounts_org_branch
+            columns:
+              - column:
+                  name: organization_id
+              - column:
+                  name: branch_id

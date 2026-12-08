@@ -1,0 +1,30 @@
+spring:
+  application:
+    name: financial
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/megaboreal}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:123456789}
+  liquibase:
+    change-log: classpath:/db/changelog/db.changelog-master.yaml
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: financial
+  messages:
+    basename: i18n/messages
+    encoding: UTF-8
+
+server:
+  port: ${SERVER_PORT:8081}
+
+app:
+  security:
+    oidc:
+      issuer-uri: ${OIDC_ISSUER_URI:}
+      jwk-set-uri: ${OIDC_JWK_SET_URI:}
+    jwt-audience: ${JWT_AUDIENCE:}
+    authentication-api-base-url: ${AUTHENTICATION_API_BASE_URL:http://localhost:8080}

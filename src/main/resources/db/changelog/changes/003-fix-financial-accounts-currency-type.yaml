@@ -1,0 +1,10 @@
+databaseChangeLog:
+  - changeSet:
+      id: 003-fix-financial-accounts-currency-type
+      author: devin
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE financial.financial_accounts
+              ALTER COLUMN currency TYPE varchar(3);

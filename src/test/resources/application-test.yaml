@@ -1,0 +1,4 @@
+app:
+  security:
+    oidc:
+      jwk-set-uri: http://localhost:9999/jwks
