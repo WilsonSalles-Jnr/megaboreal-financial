@@ -2,6 +2,7 @@ package com.megaboreal.financial.application.service;
 
 import com.megaboreal.financial.domain.exception.DomainException;
 import com.megaboreal.financial.domain.model.AccountStatus;
+import com.megaboreal.financial.domain.model.AuditOperation;
 import com.megaboreal.financial.domain.model.AccountType;
 import com.megaboreal.financial.domain.model.CreateFinancialAccountCommand;
 import com.megaboreal.financial.domain.model.FinancialAccount;
@@ -13,6 +14,7 @@ import com.megaboreal.financial.domain.port.in.ListFinancialAccountsUseCase;
 import com.megaboreal.financial.domain.port.in.UpdateFinancialAccountUseCase;
 import com.megaboreal.financial.domain.port.out.FinancialAccountRepository;
 import com.megaboreal.financial.domain.port.out.Messages;
+import com.megaboreal.financial.domain.port.out.Metrics;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,10 +31,15 @@ public class FinancialAccountService implements ListFinancialAccountsUseCase,
 
 	private final FinancialAccountRepository accountRepository;
 	private final Messages messages;
+	private final AuditService auditService;
+	private final Metrics metrics;
 
-	public FinancialAccountService(FinancialAccountRepository accountRepository, Messages messages) {
+	public FinancialAccountService(FinancialAccountRepository accountRepository, Messages messages,
+			AuditService auditService, Metrics metrics) {
 		this.accountRepository = accountRepository;
 		this.messages = messages;
+		this.auditService = auditService;
+		this.metrics = metrics;
 	}
 
 	@Override
@@ -49,6 +56,7 @@ public class FinancialAccountService implements ListFinancialAccountsUseCase,
 	public FinancialAccount create(UUID organizationId, CreateFinancialAccountCommand command) {
 		FinancialAccount account = new FinancialAccount();
 		account.setOrganizationId(organizationId);
+		account.setTenantId(organizationId);
 		account.setBranchId(command.branchId());
 		account.setName(requireName(command.name()));
 		account.setType(requireType(command.type()));
@@ -58,7 +66,11 @@ public class FinancialAccountService implements ListFinancialAccountsUseCase,
 		account.setCurrency(requireCurrency(command.currency()));
 		account.setInitialBalance(requireInitialBalance(command.initialBalance()));
 		account.setStatus(AccountStatus.ACTIVE);
-		return accountRepository.save(account);
+		FinancialAccount saved = accountRepository.save(account);
+		auditService.record(AuditOperation.CREATE, "FINANCIAL_ACCOUNT",
+				saved.getId() != null ? saved.getId().toString() : null, null, saved);
+		metrics.increment("financial_accounts_mutation_total", "operation", "create");
+		return saved;
 	}
 
 	@Override
@@ -71,6 +83,7 @@ public class FinancialAccountService implements ListFinancialAccountsUseCase,
 	@Transactional
 	public FinancialAccount update(UUID organizationId, UUID accountId, UpdateFinancialAccountCommand command) {
 		FinancialAccount account = findAccount(organizationId, accountId);
+		FinancialAccount previous = snapshot(account);
 		if (command.branchId() != null) {
 			account.setBranchId(command.branchId());
 		}
@@ -98,15 +111,44 @@ public class FinancialAccountService implements ListFinancialAccountsUseCase,
 		if (command.status() != null) {
 			account.setStatus(command.status());
 		}
-		return accountRepository.save(account);
+		FinancialAccount saved = accountRepository.save(account);
+		auditService.record(AuditOperation.UPDATE, "FINANCIAL_ACCOUNT", accountId.toString(),
+				previous, saved);
+		metrics.increment("financial_accounts_mutation_total", "operation", "update");
+		return saved;
 	}
 
 	@Override
 	@Transactional
 	public void delete(UUID organizationId, UUID accountId) {
 		FinancialAccount account = findAccount(organizationId, accountId);
+		FinancialAccount previous = snapshot(account);
 		account.setStatus(AccountStatus.INACTIVE);
-		accountRepository.save(account);
+		FinancialAccount saved = accountRepository.save(account);
+		auditService.record(AuditOperation.DELETE, "FINANCIAL_ACCOUNT", accountId.toString(),
+				previous, saved);
+		metrics.increment("financial_accounts_mutation_total", "operation", "delete");
+	}
+
+	private FinancialAccount snapshot(FinancialAccount source) {
+		FinancialAccount copy = new FinancialAccount();
+		copy.setId(source.getId());
+		copy.setOrganizationId(source.getOrganizationId());
+		copy.setTenantId(source.getTenantId());
+		copy.setOwnerUserId(source.getOwnerUserId());
+		copy.setBranchId(source.getBranchId());
+		copy.setName(source.getName());
+		copy.setType(source.getType());
+		copy.setBankCode(source.getBankCode());
+		copy.setAgency(source.getAgency());
+		copy.setAccountNumber(source.getAccountNumber());
+		copy.setCurrency(source.getCurrency());
+		copy.setInitialBalance(source.getInitialBalance());
+		copy.setStatus(source.getStatus());
+		copy.setCreatedAt(source.getCreatedAt());
+		copy.setUpdatedAt(source.getUpdatedAt());
+		copy.setVersion(source.getVersion());
+		return copy;
 	}
 
 	private FinancialAccount findAccount(UUID organizationId, UUID accountId) {

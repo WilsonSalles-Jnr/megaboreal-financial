@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+	<springProperty scope="context" name="appName" source="spring.application.name" defaultValue="financial"/>
+
+	<appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
+		<encoder class="net.logstash.logback.encoder.LoggingEventCompositeJsonEncoder">
+			<providers>
+				<timestamp>
+					<timeZone>UTC</timeZone>
+				</timestamp>
+				<logLevel/>
+				<loggerName/>
+				<threadName/>
+				<mdc/>
+				<provider class="com.megaboreal.financial.infrastructure.adapter.out.logging.SanitizedMessageJsonProvider"/>
+				<stackTrace/>
+				<arguments/>
+			</providers>
+		</encoder>
+	</appender>
+
+	<root level="INFO">
+		<appender-ref ref="CONSOLE"/>
+	</root>
+</configuration>

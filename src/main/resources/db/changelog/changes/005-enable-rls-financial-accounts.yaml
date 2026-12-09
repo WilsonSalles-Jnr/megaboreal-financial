@@ -1,0 +1,26 @@
+databaseChangeLog:
+  - changeSet:
+      id: 005-enable-rls-financial-accounts
+      author: devin
+      dbms: postgresql
+      changes:
+        - sql:
+            sql: >-
+              ALTER TABLE financial.financial_accounts ENABLE ROW LEVEL SECURITY;
+        - sql:
+            sql: >-
+              ALTER TABLE financial.financial_accounts FORCE ROW LEVEL SECURITY;
+        - sql:
+            sql: >-
+              CREATE POLICY financial_accounts_tenant_isolation
+              ON financial.financial_accounts
+              USING (
+                (
+                  tenant_id = current_setting('app.tenant_id', true)::uuid
+                  AND (
+                    organization_id IS NULL
+                    OR organization_id = current_setting('app.organization_id', true)::uuid
+                  )
+                )
+                OR owner_user_id = current_setting('app.user_id', true)::uuid
+              );

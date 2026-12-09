@@ -13,6 +13,8 @@ public class FinancialAccount {
 
 	private UUID id;
 	private UUID organizationId;
+	private UUID tenantId;
+	private UUID ownerUserId;
 	private UUID branchId;
 	private String name;
 	private AccountType type;

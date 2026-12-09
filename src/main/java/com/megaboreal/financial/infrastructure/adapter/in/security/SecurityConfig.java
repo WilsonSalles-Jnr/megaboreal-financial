@@ -14,6 +14,11 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.AccessDeniedHandler;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.CorsConfigurationSource;
+import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
+import java.util.List;
 
 @Configuration
 @EnableWebSecurity
@@ -21,23 +26,43 @@ import org.springframework.security.web.access.AccessDeniedHandler;
 public class SecurityConfig {
 
 	private final Messages messages;
+	private final AppSecurityProperties properties;
 
-	public SecurityConfig(Messages messages) {
+	public SecurityConfig(Messages messages, AppSecurityProperties properties) {
 		this.messages = messages;
+		this.properties = properties;
 	}
 
 	@Bean
 	public SecurityFilterChain filterChain(HttpSecurity http) throws Exception {
 		return http
 				.csrf(AbstractHttpConfigurer::disable)
+				.cors(cors -> cors.configurationSource(corsConfigurationSource()))
 				.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 				.oauth2ResourceServer(oauth2 -> oauth2.jwt(jwt -> {
 				}))
-				.authorizeHttpRequests(auth -> auth.anyRequest().authenticated())
+				.authorizeHttpRequests(auth -> auth
+						.requestMatchers("/actuator/health", "/actuator/health/**",
+								"/actuator/info", "/actuator/prometheus").permitAll()
+						.anyRequest().authenticated())
 				.exceptionHandling(e -> e
 						.authenticationEntryPoint(unauthorizedEntryPoint())
 						.accessDeniedHandler(forbiddenHandler()))
 				.build();
+	}
+
+	private CorsConfigurationSource corsConfigurationSource() {
+		CorsConfiguration configuration = new CorsConfiguration();
+		configuration.setAllowedOrigins(properties.getCors().getAllowedOrigins());
+		configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
+		configuration.setAllowedHeaders(List.of("Authorization", "Content-Type", "Accept",
+				"Accept-Language", "X-Correlation-Id", "X-Nonce", "X-Request-Timestamp",
+				"X-Origin-Service"));
+		configuration.setAllowCredentials(false);
+		configuration.setMaxAge(properties.getCors().getMaxAgeSeconds());
+		UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+		source.registerCorsConfiguration("/api/**", configuration);
+		return source;
 	}
 
 	private AuthenticationEntryPoint unauthorizedEntryPoint() {

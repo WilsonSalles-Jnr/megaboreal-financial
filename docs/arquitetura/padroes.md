@@ -79,6 +79,18 @@ com.megaboreal.financial
 - Tabelas e colunas em **inglês**, plural snake_case (`transactions`, `payables`, `receivables`...).
 - **Todo registro financeiro carrega `organization_id`** (tenant) e, quando aplicável,
   `branch_id` (filial). Não existe dado financeiro "global".
+- **Modelo de ownership (convencão definida na issue #2):** toda tabela financeira
+  possui `tenant_id`, `organization_id` e `owner_user_id`, com exatamente um modo
+  de posse garantido por CHECK constraint:
+  - **Registro organizacional (B2B):** `organization_id` + `tenant_id` preenchidos,
+    `owner_user_id` nulo. `tenant_id` identifica o espaço de isolamento lógico;
+    enquanto a plataforma não expõe tenants dedicados via contexto de segurança,
+    `tenant_id = organization_id`. O valor **nunca** vem do cliente — é derivado
+    do contexto validado.
+  - **Registro individual (B2C):** `owner_user_id` preenchido (id do usuário no
+    Keycloak/`sub` resolvido), `organization_id` nulo e `tenant_id` nulo até que
+    a plataforma defina tenant pessoal.
+  Novas tabelas devem replicar essa convenção e o CHECK de ownership.
 - Valores monetários: colunas `numeric` (ex.: `numeric(19,4)` para valores,
   `numeric(5,2)` para quantidades quando necessário); nunca `float`/`double`/`real`.
 - Soft delete via flag de status (`active`/`status`) em vez de remoção física, quando aplicável.
@@ -97,18 +109,55 @@ com.megaboreal.financial
   no serviço `authentication`. O JWT prova identidade; autorização é avaliada no backend
   por permissão (`accounts:*`, `categories:*`, `transactions:*`, `payables:*`, `receivables:*`,
   `reports:read`...) **no contexto da `organizationId`** — nunca confiar em IDs do cliente.
-- Resolução implementada: `AuthorizationGateway` (porta de domínio) é implementada por
-  `AuthenticationApiAuthorizationAdapter`, que chama `GET /api/me` da API `authentication`
-  com o Bearer token do usuário e lê `memberships[].permissions` da organização do path.
+- Resolução implementada: `IdentityGateway` (porta de domínio) é implementada por
+  `AuthenticationApiIdentityAdapter`, que chama `GET /api/me` da API `authentication`
+  com o Bearer token do usuário — uma única vez por request (escopo `request`) —
+  e lê `memberships[].permissions` da organização do path.
   A API `authentication` é a fonte de verdade do catálogo `permissions`/`role_permissions`;
   novas permissões financeiras devem ser registradas lá via Liquibase antes do endpoint.
+- **Contextos de segurança** (`domain/context`): `CurrentUser`, `OrganizationContext`
+  e `TenantContext` são abstrações de domínio implementadas por `RequestSecurityContext`
+  (request-scoped). `OrganizationContext` resolve a `organizationId` do path
+  (`/api/organizations/{organizationId}/...`) e expõe membership/roles/permissions;
+  `TenantContext` resolve o `tenantId` — hoje igual à `organizationId` (ver convenção
+  de ownership). Nenhum ID do cliente é confiável sem passar por esses contextos.
 - **Isolamento de tenant é obrigatório**: toda query de dados financeiros filtra por
   `organization_id` validado contra as memberships do usuário autenticado.
+- **PostgreSQL RLS (defesa em profundidade):** tabelas financeiras têm
+  `ENABLE` + `FORCE ROW LEVEL SECURITY` e policy por `tenant_id`/`owner_user_id`.
+  O contexto é estabelecido por transação via `TenantRlsSupport.applyCurrentContext()`
+  (`set_config(..., true)` = `SET LOCAL`), chamado **no início de todo método
+  `@Transactional` de adapter de persistência**, antes de qualquer query protegida.
+  Variáveis: `app.tenant_id`, `app.organization_id`, `app.user_id` (UUID nil quando
+  ausente — nunca string vazia, que quebraria o cast). Novas tabelas financeiras
+  devem habilitar RLS + policy equivalente no changeset de criação.
+  **A role do banco da aplicação não pode ser superuser nem ter `BYPASSRLS`** —
+  em produção usar role dedicada `NOBYPASSRLS`; `FORCE RLS` garante que nem o
+  owner da tabela contorne as policies.
+- **Auditoria:** mutações financeiras são registradas via `AuditService`
+  (`application/service`) → porta `AuditLogRepository` → tabela imutável
+  `financial_audit_log` (trigger bloqueia UPDATE/DELETE; RLS habilitado).
+  O evento carrega actor (USER/SERVICE), organization/tenant, operação,
+  recurso, estados anterior/novo (JSONB), correlation ID (header
+  `X-Correlation-Id` ou UUID gerado pelo `CorrelationIdFilter`, propagado via MDC),
+  origin service e IP. Auditoria nunca é exposta por endpoints de negócio.
 - Exceções de negócio ficam em `domain/exception` (`DomainException`, `ForbiddenException`)
   e são traduzidas para HTTP pelo `GlobalExceptionHandler`
   (`infrastructure/adapter/in/web`).
 - Endpoints são **deny-by-default**: `anyRequest().authenticated()` no `SecurityConfig`.
-  Não criar rotas públicas sem justificativa explícita.
+  Não criar rotas públicas sem justificativa explícita (exceções atuais:
+  `/actuator/health*`, `/actuator/info`, `/actuator/prometheus`).
+- **Hardening implementado:**
+  - `RateLimitFilter` — janela fixa por IP em `/api/**` (429 ao exceder).
+  - `ReplayProtectionFilter` — `X-Nonce` obrigatório em métodos mutáveis de `/api/**`
+    (cache em memória com TTL; duplicado → 409) e `X-Request-Timestamp` opcional
+    com tolerância de clock skew. Idempotência de negócio por chave de idempotência
+    será entregue na Fase 2.
+  - CORS restritivo via `app.security.cors.allowed-origins` (vazio = nega cross-origin).
+  - `TokenScopes` — leitura dos claims `scope`/`scp` do JWT para futura autorização
+    service-to-service (Fase 6).
+  - `SanitizedMessageJsonProvider` — mascara Bearer tokens, JWTs e campos
+    `password|secret|token|...` nos logs JSON. Nunca logar tokens ou dados sensíveis.
 - Nunca logar dados sensíveis (tokens, credenciais bancárias completas, documentos).
 
 ## Como adicionar uma feature (checklist)
@@ -123,6 +172,43 @@ com.megaboreal.financial
 7. Changeset Liquibase se houver mudança de schema (tabela nova sempre com
    `organization_id` e `branch_id` quando aplicável).
 8. Testes unitários do domínio/caso de uso; compilar com `./mvnw compile` (JDK 21).
+
+## Observabilidade
+
+- **Actuator + Micrometer + Prometheus + OpenTelemetry** configurados:
+  endpoints expostos `health`, `info`, `metrics`, `prometheus`
+  (`/actuator/health*`, `/actuator/info`, `/actuator/prometheus` públicos para
+  probes/scrape; `/actuator/metrics` permanece autenticado).
+- Métricas HTTP via `MetricsFilter`: `financial_api_request_duration` (timer),
+  `financial_api_requests_total`, `financial_api_errors_total` — tags apenas
+  `method`/`route`/`status` (route = pattern do handler, nunca IDs de tenant).
+- Métricas de negócio via porta `Metrics` (`domain/port/out`) implementada por
+  `MicrometerMetricsAdapter` — ex.: `financial_accounts_mutation_total`.
+  **Nunca incluir `organization_id`/`tenant_id`/`user_id` como tags** (cardinalidade
+  e exposição de dados sensíveis).
+- Tracing distribuído via `micrometer-tracing-bridge-otel` + exporter OTLP
+  (`OTEL_EXPORTER_OTLP_ENDPOINT`, sampling em `TRACING_SAMPLING_PROBABILITY`).
+- Logs estruturados JSON (`logback-spring.xml` + logstash encoder) com
+  `correlationId` do MDC (definido pelo `CorrelationIdFilter` a partir do header
+  `X-Correlation-Id` ou UUID gerado, devolvido no response).
+
+## Testes
+
+- Testes de integração usam **Testcontainers** (`postgres:16-alpine` via
+  `@ServiceConnection`) — exigem **Docker** rodando. Sem Docker, `mvnw test`
+  falha; `mvnw test-compile` continua válido para verificação de compilação.
+- Cobertura atual:
+  - `FinancialApplicationTests` — contexto, Liquibase, colunas de ownership,
+    RLS habilitado/forçado e imutabilidade do audit log.
+  - `FinancialAccountsIT` — MockMvc: 401 sem auth, 403 cross-org/sem permissão,
+    200 listagem, 400 sem `X-Nonce`, 201 com auditoria, 409 nonce duplicado.
+  - `RlsIsolationIT` — JDBC com role `NOBYPASSRLS`: isolamento por tenant,
+    fail-closed sem contexto, CHECK de ownership, audit imutável.
+  - `RateLimitIT` — 429 após estourar `app.security.rate-limit.max-requests`.
+  - `JwtDecoderValidationTest` — unitário: token válido/expirado, audience e
+    issuer errados, audience ausente.
+- `IdentityGateway` é substituído por `@MockitoBean` nos ITs de API (não há
+  chamada real à Authentication API).
 
 ## Build e execução
 

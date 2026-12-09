@@ -11,6 +11,8 @@ import java.util.UUID;
 public record FinancialAccountResponse(
 		UUID id,
 		UUID organizationId,
+		UUID tenantId,
+		UUID ownerUserId,
 		UUID branchId,
 		String name,
 		AccountType type,
@@ -28,6 +30,8 @@ public record FinancialAccountResponse(
 		return new FinancialAccountResponse(
 				account.getId(),
 				account.getOrganizationId(),
+				account.getTenantId(),
+				account.getOwnerUserId(),
 				account.getBranchId(),
 				account.getName(),
 				account.getType(),

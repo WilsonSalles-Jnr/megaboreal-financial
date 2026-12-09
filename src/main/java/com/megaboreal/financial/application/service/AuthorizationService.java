@@ -1,27 +1,28 @@
 package com.megaboreal.financial.application.service;
 
 import com.megaboreal.financial.domain.exception.ForbiddenException;
-import com.megaboreal.financial.domain.port.out.AuthorizationGateway;
+import com.megaboreal.financial.domain.port.out.IdentityGateway;
 import com.megaboreal.financial.domain.port.out.Messages;
 import org.springframework.stereotype.Service;
 
-import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class AuthorizationService {
 
-	private final AuthorizationGateway authorizationGateway;
+	private final IdentityGateway identityGateway;
 	private final Messages messages;
 
-	public AuthorizationService(AuthorizationGateway authorizationGateway, Messages messages) {
-		this.authorizationGateway = authorizationGateway;
+	public AuthorizationService(IdentityGateway identityGateway, Messages messages) {
+		this.identityGateway = identityGateway;
 		this.messages = messages;
 	}
 
 	public boolean hasPermission(String permission, UUID organizationId) {
-		Set<String> permissions = authorizationGateway.findPermissions(organizationId);
-		return permissions.contains(permission);
+		return identityGateway.findCurrentIdentity()
+				.flatMap(profile -> profile.membershipFor(organizationId))
+				.map(membership -> membership.getPermissions().contains(permission))
+				.orElse(false);
 	}
 
 	public void requirePermission(String permission, UUID organizationId) {

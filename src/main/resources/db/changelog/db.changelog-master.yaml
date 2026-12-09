@@ -5,3 +5,9 @@ databaseChangeLog:
       file: db/changelog/changes/002-create-financial-accounts.yaml
   - include:
       file: db/changelog/changes/003-fix-financial-accounts-currency-type.yaml
+  - include:
+      file: db/changelog/changes/004-add-ownership-fields-financial-accounts.yaml
+  - include:
+      file: db/changelog/changes/005-enable-rls-financial-accounts.yaml
+  - include:
+      file: db/changelog/changes/006-create-financial-audit-log.yaml

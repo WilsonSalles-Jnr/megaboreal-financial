@@ -30,8 +30,14 @@ public class FinancialAccountEntity {
 	@GeneratedValue(strategy = GenerationType.UUID)
 	private UUID id;
 
-	@Column(name = "organization_id", nullable = false)
+	@Column(name = "organization_id")
 	private UUID organizationId;
+
+	@Column(name = "tenant_id")
+	private UUID tenantId;
+
+	@Column(name = "owner_user_id")
+	private UUID ownerUserId;
 
 	@Column(name = "branch_id")
 	private UUID branchId;

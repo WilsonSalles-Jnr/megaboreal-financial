@@ -1,0 +1,45 @@
+databaseChangeLog:
+  - changeSet:
+      id: 004-add-ownership-fields-financial-accounts
+      author: devin
+      dbms: postgresql
+      changes:
+        - addColumn:
+            schemaName: financial
+            tableName: financial_accounts
+            columns:
+              - column:
+                  name: tenant_id
+                  type: uuid
+              - column:
+                  name: owner_user_id
+                  type: uuid
+        - sql:
+            sql: >-
+              ALTER TABLE financial.financial_accounts
+              ALTER COLUMN organization_id DROP NOT NULL;
+        - sql:
+            sql: >-
+              UPDATE financial.financial_accounts
+              SET tenant_id = organization_id
+              WHERE tenant_id IS NULL;
+        - sql:
+            sql: >-
+              ALTER TABLE financial.financial_accounts
+              ADD CONSTRAINT chk_financial_accounts_ownership CHECK (
+                (organization_id IS NOT NULL
+                 AND tenant_id IS NOT NULL
+                 AND owner_user_id IS NULL)
+                OR
+                (organization_id IS NULL
+                 AND owner_user_id IS NOT NULL)
+              );
+        - createIndex:
+            schemaName: financial
+            tableName: financial_accounts
+            indexName: idx_financial_accounts_tenant_org
+            columns:
+              - column:
+                  name: tenant_id
+              - column:
+                  name: organization_id

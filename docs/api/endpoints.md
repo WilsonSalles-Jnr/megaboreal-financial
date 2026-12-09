@@ -24,7 +24,17 @@ Documento orientador da API REST. Define convenções e o catálogo de endpoints
 - Valores monetários: `BigDecimal` serializado como string ou número decimal JSON;
   sempre acompanhados de `currency` (ISO 4217, `BRL` padrão). Nunca ponto flutuante.
 - Datas: `occurredOn`/`dueDate` como `YYYY-MM-DD` (`LocalDate`); timestamps como ISO-8601 (`Instant`).
-- Rate limiting: não implementado (pendente)
+- Rate limiting: janela fixa por IP (`app.security.rate-limit`, default 300 req/60s);
+  excesso retorna `429` com `error.rate.limit.exceeded`.
+- Proteção contra replay: métodos mutáveis (`POST`/`PUT`/`PATCH`/`DELETE`) em `/api/**`
+  exigem header `X-Nonce` (obrigatório, único por `nonce-ttl-seconds`, default 600s;
+  duplicado retorna `409`). Header opcional `X-Request-Timestamp` (epoch millis)
+  é rejeitado se fora da janela `max-clock-skew-seconds` (default 300s).
+- CORS: restrito a `app.security.cors.allowed-origins` (`CORS_ALLOWED_ORIGINS`,
+  default vazio = sem origens cross-origin); credenciais desabilitadas.
+- Escopos: `TokenScopes` extrai claims `scope`/`scp` do JWT para enforcement
+  de service accounts (client credentials) — autorização de negócio segue
+  por membership → permission via `/api/me`.
 
 ## Autenticação — Resource Server OIDC ✅ implementado
 
@@ -57,7 +67,12 @@ Gerencia contas de caixa, banco e carteiras digitais da organização.
 
 - `CreateFinancialAccountRequest { name*, type*, currency*, initialBalance*, branchId?, bankCode?, agency?, accountNumber? }`
 - `UpdateFinancialAccountRequest { name?, type?, currency?, initialBalance?, branchId?, bankCode?, agency?, accountNumber?, status? }` — campos omitidos não são alterados.
-- `FinancialAccountResponse { id, organizationId, branchId, name, type, bankCode, agency, accountNumber, currency, initialBalance, balance, status, createdAt, updatedAt }`
+- `FinancialAccountResponse { id, organizationId, tenantId, ownerUserId, branchId, name, type, bankCode, agency, accountNumber, currency, initialBalance, balance, status, createdAt, updatedAt }`
+
+`tenantId` é o identificador do tenant de isolamento (para contas organizacionais
+equivale à `organizationId`); `ownerUserId` é nulo em registros B2B e identifica o
+dono em registros B2C individuais (ver convenção de ownership em
+`docs/arquitetura/padroes.md`).
 
 `type`: `CASH`, `BANK`, `DIGITAL_WALLET`, `PAYMENT_PROCESSOR`, `OTHER`.
 `status`: `ACTIVE`, `INACTIVE`. `balance` é derivado do saldo inicial até a implementação de transações.
@@ -122,14 +137,17 @@ Títulos de direitos da organização.
 ## Modelo de dados (schema `financial`)
 
 Todas as tabelas ficam no schema PostgreSQL `financial` (não `public`), gerenciado por
-Liquibase (`ddl-auto=validate`). Modelo previsto (a refinar incrementalmente):
+Liquibase (`ddl-auto=validate`). Todas as tabelas seguem a convenção de ownership
+(`tenant_id`, `organization_id`, `owner_user_id` — ver `docs/arquitetura/padroes.md`).
+Modelo previsto (a refinar incrementalmente):
 
-- `financial_accounts` ✅ implementado — contas de caixa/banco/carteira (`organization_id`, `branch_id?`, `type`, `currency`, `initial_balance`, `status`, `version`)
+- `financial_accounts` ✅ implementado — contas de caixa/banco/carteira (`organization_id`, `tenant_id`, `owner_user_id`, `branch_id?`, `type`, `currency`, `initial_balance`, `status`, `version`). Ownership: registro B2B exige `organization_id`+`tenant_id`; registro B2C exige `owner_user_id` (CHECK constraint).
 - `categories` — categorias hierárquicas (`organization_id`, `kind`: INCOME/EXPENSE, `parent_id?`)
 - `transactions` — lançamentos efetivados (`organization_id`, `account_id`, `category_id`, `kind`, `amount numeric`, `currency`, `occurred_on`, `description`, `status`, `reverses_transaction_id?`)
 - `payables` — títulos a pagar (`organization_id`, `amount`, `currency`, `due_date`, `status`, `category_id?`, `installment`)
 - `receivables` — títulos a receber (mesma estrutura de `payables`)
 - `settlements` — baixas/recebimentos parciais ou totais (`payable_id`/`receivable_id`, `account_id`, `amount`, `paid_on`/`received_on`, `transaction_id`)
+- `financial_audit_log` ✅ implementado — trilha de auditoria imutável das mutações financeiras (`actor_type`/`actor_id`, `organization_id`, `tenant_id`, `operation`, `resource_type`/`resource_id`, `previous_state`/`new_state` JSONB, `correlation_id`, `origin_service`, `ip_address`, `occurred_at`). Sem endpoints de leitura/alteração — imutável por trigger e RLS.
 
 **Regras de integridade:**
 
@@ -142,10 +160,13 @@ Liquibase (`ddl-auto=validate`). Modelo previsto (a refinar incrementalmente):
 
 - Autorização é por **membership + role → permission**, avaliada no backend a cada request,
   no contexto da `organizationId` do path. O JWT não é fonte única de autorização.
-- Mecanismo implementado: `AuthorizationService` → `AuthorizationGateway` →
-  `AuthenticationApiAuthorizationAdapter`, que chama `GET /api/me` da API `authentication`
-  com o Bearer token do usuário e compara a permissão exigida com `memberships[].permissions`
-  da organização do path.
+- Mecanismo implementado: `AuthorizationService` → `IdentityGateway` →
+  `AuthenticationApiIdentityAdapter`, que chama `GET /api/me` da API `authentication`
+  com o Bearer token do usuário (cacheado por request) e compara a permissão exigida
+  com `memberships[].permissions` da organização do path. Os contextos
+  `CurrentUser`/`OrganizationContext`/`TenantContext` (`domain/context`, implementados
+  por `RequestSecurityContext`) expõem o usuário autenticado, a organização do path
+  e o tenant de isolamento — nunca confiar em IDs do cliente fora deles.
 - Permissões implementadas no catálogo da API `authentication`: `accounts:read`,
   `accounts:write`, `accounts:delete`.
 - Permissões previstas para os próximos módulos: `categories:*`, `transactions:*`,
